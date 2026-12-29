@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Remote Agent</string>
+    <string name="accessibility_service_label">Remote Agent Boshqaruv</string>
+    <string name="accessibility_service_desc">Kompyuter panelidan kelgan bosish (tap), surish (swipe) va Back/Home/Recents buyruqlarini bajarish uchun ruxsat.</string>
+</resources>
