@@ -75,17 +75,11 @@ class TerminalManager(
             val cmd = rawCmd.trim()
             if (cmd.isEmpty()) return@execute
 
-            // Tezkor zanjir: "cd /sdcard/Download && ls"
             if (cmd.startsWith("cd ") && cmd.contains("&&")) {
                 val parts = cmd.split("&&", limit = 2)
-                val cdPart = parts[0].trim()
-                val nextPart = parts[1].trim()
-                if (handleCd(cdPart.removePrefix("cd ").trim())) {
-                    if (nextPart == "ls") {
-                        handleLs(null)
-                    } else {
-                        runShell(nextPart)
-                    }
+                if (handleCd(parts[0].trim().removePrefix("cd ").trim())) {
+                    val nextPart = parts[1].trim()
+                    if (nextPart == "ls") handleLs(null) else runShell(nextPart)
                 }
                 return@execute
             }
@@ -173,9 +167,7 @@ class TerminalManager(
                         sendOutput("Faylni yuklab bo'lmadi (${resp.code})", isError = true)
                         return@execute
                     }
-                    FileOutputStream(outFile).use { fos ->
-                        resp.body!!.byteStream().copyTo(fos)
-                    }
+                    FileOutputStream(outFile).use { fos -> resp.body!!.byteStream().copyTo(fos) }
                 }
                 sendOutput("✔ Telefonga saqlandi: ${outFile.absolutePath}")
             } catch (e: Exception) {
@@ -214,32 +206,24 @@ class TerminalManager(
         }
         val list = dir.listFiles()
         if (list == null) {
-            sendOutput(
-                "Papkaga kirish cheklangan: ${dir.absolutePath}. Ilovada 'Fayl ko'chirish ruxsati' ni yoqing.",
-                isError = true
-            )
+            sendOutput("Papkaga kirish cheklangan. Ilovada 'Fayl ko'chirish ruxsati' ni yoqing.", isError = true)
             return
         }
-
         val sorted = list.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
         val arr = JSONArray()
         for (f in sorted.take(200)) {
-            arr.put(
-                JSONObject().apply {
-                    put("name", f.name)
-                    put("path", f.absolutePath)
-                    put("is_dir", f.isDirectory)
-                    put("size", if (f.isFile) f.length() else 0L)
-                }
-            )
+            arr.put(JSONObject().apply {
+                put("name", f.name)
+                put("path", f.absolutePath)
+                put("is_dir", f.isDirectory)
+                put("size", if (f.isFile) f.length() else 0L)
+            })
         }
-        sendJson(
-            JSONObject().apply {
-                put("type", "file_list")
-                put("cwd", dir.absolutePath)
-                put("entries", arr)
-            }
-        )
+        sendJson(JSONObject().apply {
+            put("type", "file_list")
+            put("cwd", dir.absolutePath)
+            put("entries", arr)
+        })
     }
 
     private fun runShell(cmd: String) {
@@ -251,7 +235,7 @@ class TerminalManager(
             val finished = proc.waitFor(15, TimeUnit.SECONDS)
             if (!finished) {
                 proc.destroyForcibly()
-                sendOutput("Buyruq 15 soniyadan oshib ketdi va to'xtatildi", isError = true)
+                sendOutput("Buyruq 15 soniyadan oshdi va to'xtatildi", isError = true)
                 return
             }
             val output = proc.inputStream.bufferedReader().readText().take(16000)
@@ -262,14 +246,12 @@ class TerminalManager(
     }
 
     private fun sendOutput(text: String, isError: Boolean = false) {
-        sendJson(
-            JSONObject().apply {
-                put("type", "terminal_output")
-                put("cwd", currentDir.absolutePath)
-                put("output", text)
-                put("is_error", isError)
-            }
-        )
+        sendJson(JSONObject().apply {
+            put("type", "terminal_output")
+            put("cwd", currentDir.absolutePath)
+            put("output", text)
+            put("is_error", isError)
+        })
     }
 
     fun shutdown() {

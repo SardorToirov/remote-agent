@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -29,46 +30,90 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class RemoteControlService : Service() {
 
     companion object {
         const val ACTION_START = "uz.remote.agent.ACTION_START"
+        const val ACTION_RECONNECT = "uz.remote.agent.ACTION_RECONNECT"
         const val ACTION_STOP = "uz.remote.agent.ACTION_STOP"
         const val ACTION_START_SCREEN_NOW = "uz.remote.agent.ACTION_START_SCREEN_NOW"
 
-        private const val CHANNEL_ID = "remote_agent_v2"
+        private const val CHANNEL_ID = "remote_agent_v3"
         private const val NOTIF_ID = 101
         private const val SCREEN_REQ_NOTIF_ID = 102
     }
 
+    // pingInterval=0 -> Cloudflare/4G da OkHttp RFC ping bilan to'qnashmaslik uchun JSON heartbeat ishlatamiz
     private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .pingInterval(15, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .pingInterval(0, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
     private val handler = Handler(Looper.getMainLooper())
+    private val cmdExecutor = Executors.newSingleThreadExecutor()
+    private val connSeq = AtomicLong(0L)
+
+    @Volatile
     private var webSocket: WebSocket? = null
+
+    @Volatile
+    private var isConnecting = false
+
+    @Volatile
+    private var lastActivityMs = 0L
+
     private var wsUrl: String = ""
     private var shouldRun = false
-    private var reconnectDelay = 1000L
+    private var reconnectDelay = 2000L
     private var reconnectRunnable: Runnable? = null
-    private var webRtcManager: WebRtcManager? = null
+    private var mediaStreamer: DirectMediaStreamer? = null
     private var terminalManager: TerminalManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkWatcherReady = false
+    private var wakeLock: PowerManager.WakeLock? = null
     private var torchOn = false
+
+    private val watchdogRunnable = object : Runnable {
+        override fun run() {
+            if (!shouldRun) return
+            val ws = webSocket
+            if (ws != null && AgentState.isConnected) {
+                val idle = System.currentTimeMillis() - lastActivityMs
+                if (idle > 45_000L) {
+                    // Server 45 soniya javob bermadi -> qayta ulanish
+                    connectWebSocket(force = true)
+                } else {
+                    sendJson(JSONObject().apply {
+                        put("type", "ping")
+                        put("ts", System.currentTimeMillis())
+                    })
+                }
+            }
+            handler.postDelayed(this, 15_000L)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        webRtcManager = WebRtcManager(
+        mediaStreamer = DirectMediaStreamer(
             context = this,
-            sendSignal = { payload -> sendJson(payload) },
-            onStreamStopped = { updateForegroundType(false, false, false) }
+            sendBinary = { bytes -> sendBinaryFrame(bytes) },
+            canSendMore = { (webSocket?.queueSize() ?: Long.MAX_VALUE) < 262_144L },
+            sendInfo = { msg -> sendInfo(msg) },
+            sendError = { msg -> sendError(msg) },
+            onStopped = {
+                releaseWakeLock()
+                updateForegroundType(false, false, false)
+            }
         )
         terminalManager = TerminalManager(
             context = this,
@@ -76,6 +121,7 @@ class RemoteControlService : Service() {
             sendJson = { payload -> sendJson(payload) }
         )
         registerNetworkWatcher()
+        handler.postDelayed(watchdogRunnable, 15_000L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -87,8 +133,8 @@ class RemoteControlService : Service() {
             ACTION_START_SCREEN_NOW -> {
                 shouldRun = true
                 promoteForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                ensureConnected()
-                startScreenCaptureIfReady()
+                ensureConnected(force = false)
+                cmdExecutor.execute { startScreenCaptureIfReady() }
                 return START_STICKY
             }
         }
@@ -100,15 +146,9 @@ class RemoteControlService : Service() {
         }
 
         shouldRun = true
-        reconnectDelay = 1000L
         promoteForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-
-        val baseWs = AgentConfig.getWsUrl(this)
-        val deviceId = AgentConfig.getOrCreateDeviceId(this)
-        val token = AgentConfig.getDeviceToken(this)
-        wsUrl = "$baseWs/ws/phone/$deviceId?token=$token"
-
-        connectWebSocket()
+        val force = intent?.action == ACTION_RECONNECT
+        ensureConnected(force = force)
         return START_STICKY
     }
 
@@ -117,9 +157,15 @@ class RemoteControlService : Service() {
             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    if (shouldRun && !AgentState.isConnected) {
-                        reconnectDelay = 1000L
-                        handler.post { connectWebSocket() }
+                    if (!networkWatcherReady) {
+                        networkWatcherReady = true
+                        return
+                    }
+                    handler.post {
+                        if (shouldRun && !AgentState.isConnected && !isConnecting && webSocket == null) {
+                            reconnectDelay = 2000L
+                            connectWebSocket(force = false)
+                        }
                     }
                 }
             }
@@ -129,68 +175,104 @@ class RemoteControlService : Service() {
         }
     }
 
-    private fun ensureConnected() {
-        if (webSocket == null && AgentConfig.isPaired(this)) {
-            val baseWs = AgentConfig.getWsUrl(this)
-            val deviceId = AgentConfig.getOrCreateDeviceId(this)
-            val token = AgentConfig.getDeviceToken(this)
-            wsUrl = "$baseWs/ws/phone/$deviceId?token=$token"
-            connectWebSocket()
-        }
+    private fun buildWsUrl(): String {
+        val baseWs = AgentConfig.getWsUrl(this)
+        val deviceId = AgentConfig.getOrCreateDeviceId(this)
+        val token = AgentConfig.getDeviceToken(this)
+        return "$baseWs/ws/phone/$deviceId?token=$token"
     }
 
-    private fun connectWebSocket() {
-        if (!shouldRun || wsUrl.isBlank()) return
-        cancelReconnect()
+    private fun ensureConnected(force: Boolean) {
+        if (!AgentConfig.isPaired(this)) return
+        val targetUrl = buildWsUrl()
+        val urlChanged = targetUrl != wsUrl
+        wsUrl = targetUrl
 
-        try { webSocket?.cancel() } catch (_: Exception) {}
+        if (!force && !urlChanged && (AgentState.isConnected || isConnecting) && webSocket != null) {
+            return
+        }
+        reconnectDelay = 2000L
+        connectWebSocket(force = true)
+    }
+
+    private fun connectWebSocket(force: Boolean) {
+        if (!shouldRun || wsUrl.isBlank()) return
+        if (!force && (AgentState.isConnected || isConnecting) && webSocket != null) return
+
+        cancelReconnect()
+        val myId = connSeq.incrementAndGet()
+        val oldWs = webSocket
+        webSocket = null
+        isConnecting = true
+        if (oldWs != null) {
+            try { oldWs.close(1000, "Replaced") } catch (_: Exception) {}
+        }
 
         AgentState.update("Ulanmoqda...", false)
         val request = Request.Builder().url(wsUrl).build()
-        webSocket = client.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                reconnectDelay = 1000L
+        val newWs = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(ws: WebSocket, response: Response) {
+                if (connSeq.get() != myId) {
+                    try { ws.close(1000, "Stale") } catch (_: Exception) {}
+                    return
+                }
+                isConnecting = false
+                reconnectDelay = 2000L
+                lastActivityMs = System.currentTimeMillis()
                 AgentState.update("Ulandi (Online)", true)
                 updateNotification("PC bilan aloqa faol")
                 sendDeviceInfo()
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
+            override fun onMessage(ws: WebSocket, text: String) {
+                if (connSeq.get() != myId) return
+                lastActivityMs = System.currentTimeMillis()
                 handleServerMessage(text)
             }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (this@RemoteControlService.webSocket === webSocket) {
-                    this@RemoteControlService.webSocket = null
-                }
+            override fun onClosing(ws: WebSocket, code: Int, reason: String) {
+                try { ws.close(code, reason) } catch (_: Exception) {}
+            }
+
+            override fun onClosed(ws: WebSocket, code: Int, reason: String) {
+                if (connSeq.get() != myId) return
+                isConnecting = false
+                webSocket = null
+                mediaStreamer?.stopAll()
+                releaseWakeLock()
                 when (code) {
-                    4000 -> { /* Yangi socket almashtirdi */ }
+                    4000 -> {}
                     4003 -> {
                         AgentState.update("PC da tasdiqlash kutilmoqda...", false)
-                        scheduleReconnect(3000L)
+                        scheduleReconnect(4000L)
                     }
                     4001 -> {
-                        AgentState.update("Qayta QR skaner qiling", false)
+                        AgentState.update("Kalit mos emas — qayta QR skaner qiling", false)
                         shouldRun = false
                     }
                     else -> {
-                        AgentState.update("Qayta ulanmoqda...", false)
+                        AgentState.update("Aloqa uzildi ($code). Qayta ulanmoqda...", false)
                         scheduleBackoffReconnect()
                     }
                 }
             }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (this@RemoteControlService.webSocket === webSocket) {
-                    this@RemoteControlService.webSocket = null
-                }
+            override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
+                if (connSeq.get() != myId) return
+                isConnecting = false
+                webSocket = null
+                mediaStreamer?.stopAll()
+                releaseWakeLock()
                 if (shouldRun) {
-                    AgentState.update("Qayta ulanmoqda...", false)
-                    updateNotification("Aloqa kutilmoqda")
+                    val code = response?.code
+                    val detail = if (code != null) "HTTP $code" else (t.javaClass.simpleName)
+                    AgentState.update("Qayta ulanmoqda ($detail)...", false)
+                    updateNotification("Qayta ulanish kutilmoqda")
                     scheduleBackoffReconnect()
                 }
             }
         })
+        webSocket = newWs
     }
 
     private fun handleServerMessage(text: String) {
@@ -202,18 +284,11 @@ class RemoteControlService : Service() {
                     put("ts", msg.optLong("ts", 0L))
                 })
                 "pong" -> {}
-                "command" -> handleCommand(msg.optString("action"), msg.optJSONObject("params"))
-                "webrtc_answer" -> {
-                    val sdp = msg.optJSONObject("sdp")?.optString("sdp") ?: ""
-                    if (sdp.isNotBlank()) webRtcManager?.handleAnswer(sdp)
-                }
-                "webrtc_ice" -> {
-                    val cand = msg.optJSONObject("candidate") ?: return
-                    webRtcManager?.addIceCandidate(
-                        cand.optString("sdpMid", "0"),
-                        cand.optInt("sdpMLineIndex", 0),
-                        cand.optString("candidate", "")
-                    )
+                "command" -> {
+                    val action = msg.optString("action")
+                    val params = msg.optJSONObject("params")
+                    // Barcha og'ir buyruqlarni alohida oqimda bajaramiz — WebSocket hech qachon qotmaydi!
+                    cmdExecutor.execute { handleCommand(action, params) }
                 }
             }
         } catch (e: Exception) {
@@ -266,19 +341,26 @@ class RemoteControlService : Service() {
                 if (url.isNotBlank()) terminalManager?.pushFile(url, filename, dest)
             }
             "start_camera" -> {
-                if (!hasPermission(Manifest.permission.CAMERA)) return sendError("Telefonda Kamera ruxsati berilmagan")
+                if (!hasPermission(Manifest.permission.CAMERA)) {
+                    return sendError("Telefonda Kamera ruxsati berilmagan (Ilova sozlamalaridan yoqing)")
+                }
                 val hasMic = hasPermission(Manifest.permission.RECORD_AUDIO)
+                acquireWakeLock()
                 updateForegroundType(includeCamera = true, includeMic = hasMic, includeScreen = false)
-                webRtcManager?.startCamera(params?.optString("facing", "back") ?: "back", includeAudio = hasMic)
+                mediaStreamer?.startCamera(params?.optString("facing", "back") ?: "back", includeAudio = hasMic)
             }
             "start_mic" -> {
-                if (!hasPermission(Manifest.permission.RECORD_AUDIO)) return sendError("Telefonda Mikrofon ruxsati berilmagan")
+                if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                    return sendError("Telefonda Mikrofon ruxsati berilmagan (Ilova sozlamalaridan yoqing)")
+                }
+                acquireWakeLock()
                 updateForegroundType(includeCamera = false, includeMic = true, includeScreen = false)
-                webRtcManager?.startMic()
+                mediaStreamer?.startMicOnly()
             }
             "start_screen" -> startScreenCaptureIfReady()
             "stop_stream" -> {
-                webRtcManager?.stopStream()
+                mediaStreamer?.stopAll()
+                releaseWakeLock()
                 updateForegroundType(false, false, false)
             }
         }
@@ -313,8 +395,29 @@ class RemoteControlService : Service() {
             showScreenConsentNotification()
             return
         }
+        acquireWakeLock()
         updateForegroundType(includeCamera = false, includeMic = false, includeScreen = true)
-        webRtcManager?.startScreen(consent.second)
+        mediaStreamer?.startScreen(consent.first, consent.second)
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RemoteAgent:StreamLock")
+            }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(30 * 60 * 1000L)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {
+        }
     }
 
     private fun hasPermission(perm: String): Boolean =
@@ -322,6 +425,14 @@ class RemoteControlService : Service() {
 
     private fun sendJson(obj: JSONObject) {
         try { webSocket?.send(obj.toString()) } catch (_: Exception) {}
+    }
+
+    private fun sendBinaryFrame(bytes: ByteArray): Boolean {
+        return try {
+            webSocket?.send(bytes.toByteString()) ?: false
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun sendError(message: String) {
@@ -352,13 +463,13 @@ class RemoteControlService : Service() {
 
     private fun scheduleBackoffReconnect() {
         scheduleReconnect(reconnectDelay)
-        reconnectDelay = (reconnectDelay * 2).coerceAtMost(4000L)
+        reconnectDelay = (reconnectDelay * 2).coerceAtMost(10_000L)
     }
 
     private fun scheduleReconnect(delayMs: Long) {
         cancelReconnect()
         if (!shouldRun) return
-        val r = Runnable { connectWebSocket() }
+        val r = Runnable { connectWebSocket(force = false) }
         reconnectRunnable = r
         handler.postDelayed(r, delayMs)
     }
@@ -433,8 +544,11 @@ class RemoteControlService : Service() {
 
     private fun stopAgent() {
         shouldRun = false
+        connSeq.incrementAndGet()
+        isConnecting = false
         cancelReconnect()
-        webRtcManager?.stopStream()
+        mediaStreamer?.stopAll()
+        releaseWakeLock()
         try { webSocket?.close(1000, "Stopped") } catch (_: Exception) {}
         webSocket = null
         AgentState.update("Uzilgan", false)
@@ -444,14 +558,19 @@ class RemoteControlService : Service() {
 
     override fun onDestroy() {
         shouldRun = false
+        connSeq.incrementAndGet()
+        isConnecting = false
+        handler.removeCallbacks(watchdogRunnable)
         cancelReconnect()
         try {
             networkCallback?.let {
                 (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)
             }
         } catch (_: Exception) {}
-        webRtcManager?.release()
+        mediaStreamer?.stopAll()
+        releaseWakeLock()
         terminalManager?.shutdown()
+        cmdExecutor.shutdownNow()
         try { webSocket?.close(1000, "Destroyed") } catch (_: Exception) {}
         super.onDestroy()
     }

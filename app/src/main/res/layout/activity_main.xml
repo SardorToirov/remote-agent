@@ -11,7 +11,6 @@
         android:orientation="vertical"
         android:padding="20dp">
 
-        <!-- Minimal Header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -23,7 +22,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Remote Agent"
+                android:text="Remote Agent v3"
                 android:textColor="@color/text_primary"
                 android:textSize="20sp"
                 android:textStyle="bold" />
@@ -40,7 +39,6 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Compact Status Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -68,7 +66,6 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Main 1-tap Scan Button -->
         <Button
             android:id="@+id/btnScanQr"
             android:layout_width="match_parent"
@@ -81,7 +78,6 @@
             android:textColor="@color/text_primary"
             android:textSize="15sp" />
 
-        <!-- Minimal quick toggle for optional settings -->
         <Button
             android:id="@+id/btnToggleSettings"
             android:layout_width="match_parent"
@@ -89,12 +85,11 @@
             android:layout_marginTop="10dp"
             android:backgroundTint="@color/card_dark"
             android:paddingVertical="10dp"
-            android:text="Qo'shimcha ruxsatlar va sozlamalar ▾"
+            android:text="Ruxsatlar va sozlamalar ▾"
             android:textAllCaps="false"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
-        <!-- Collapsible Settings Panel -->
         <LinearLayout
             android:id="@+id/settingsPanel"
             android:layout_width="match_parent"
@@ -120,6 +115,16 @@
                 android:layout_marginTop="10dp"
                 android:backgroundTint="@color/border_dark"
                 android:text="Kamera / Mikrofon ruxsati"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary" />
+
+            <Button
+                android:id="@+id/btnAppSettings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/border_dark"
+                android:text="Ilova sozlamalarini ochish (О приложении)"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary" />
 

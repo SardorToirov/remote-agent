@@ -34,8 +34,10 @@ import java.util.concurrent.TimeUnit
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private var permRequestTriggeredByButton = false
+
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
@@ -48,6 +50,13 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         updatePermissionsSummary()
+        val camOk = hasPerm(Manifest.permission.CAMERA)
+        val micOk = hasPerm(Manifest.permission.RECORD_AUDIO)
+        if (permRequestTriggeredByButton && (!camOk || !micOk)) {
+            toast("Ruxsat tizim tomonidan yopilgan — sozlamalardan yoqing")
+            openAppSettings()
+        }
+        permRequestTriggeredByButton = false
     }
 
     private val screenConsentLauncher = registerForActivityResult(
@@ -87,13 +96,17 @@ class MainActivity : AppCompatActivity() {
             val showing = binding.settingsPanel.visibility == View.VISIBLE
             binding.settingsPanel.visibility = if (showing) View.GONE else View.VISIBLE
             binding.btnToggleSettings.text = if (showing) {
-                "Qo'shimcha ruxsatlar va sozlamalar ▾"
+                "Ruxsatlar va sozlamalar ▾"
             } else {
-                "Qo'shimcha ruxsatlar va sozlamalar ▴"
+                "Ruxsatlar va sozlamalar ▴"
             }
         }
 
-        binding.btnRuntimePerms.setOnClickListener { requestEssentialPermissions() }
+        binding.btnRuntimePerms.setOnClickListener {
+            requestEssentialPermissions(fromButton = true)
+        }
+
+        binding.btnAppSettings.setOnClickListener { openAppSettings() }
         binding.btnStoragePerm.setOnClickListener { requestStorageAccess() }
         binding.btnAccessibility.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -104,7 +117,7 @@ class MainActivity : AppCompatActivity() {
             screenConsentLauncher.launch(mgr.createScreenCaptureIntent())
         }
 
-        binding.btnReconnect.setOnClickListener { startAgentService() }
+        binding.btnReconnect.setOnClickListener { startAgentService(forceReconnect = true) }
         binding.btnStopService.setOnClickListener {
             startService(Intent(this, RemoteControlService::class.java).apply {
                 action = RemoteControlService.ACTION_STOP
@@ -124,7 +137,7 @@ class MainActivity : AppCompatActivity() {
         updatePermissionsSummary()
 
         if (AgentConfig.isPaired(this)) {
-            startAgentService()
+            startAgentService(forceReconnect = false)
         }
     }
 
@@ -139,7 +152,15 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun requestEssentialPermissions() {
+    private fun openAppSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName")
+        )
+        startActivity(intent)
+    }
+
+    private fun requestEssentialPermissions(fromButton: Boolean) {
         val perms = mutableListOf<String>()
         if (!hasPerm(Manifest.permission.CAMERA)) perms.add(Manifest.permission.CAMERA)
         if (!hasPerm(Manifest.permission.RECORD_AUDIO)) perms.add(Manifest.permission.RECORD_AUDIO)
@@ -149,13 +170,18 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2 && !hasPerm(Manifest.permission.READ_EXTERNAL_STORAGE)) {
             perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        if (perms.isNotEmpty()) runtimePermsLauncher.launch(perms.toTypedArray())
+        if (perms.isEmpty()) {
+            if (fromButton) toast("Kamera va Mikrofon ruxsati allaqachon yoqilgan ✔")
+            return
+        }
+        permRequestTriggeredByButton = fromButton
+        runtimePermsLauncher.launch(perms.toTypedArray())
     }
 
     private fun requestStorageAccess() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (Environment.isExternalStorageManager()) {
-                toast("Fayl ruxsati yoqilgan")
+                toast("Fayl ruxsati yoqilgan ✔")
                 return
             }
             try {
@@ -178,7 +204,7 @@ class MainActivity : AppCompatActivity() {
     private fun requestIgnoreBatteryOptimization() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            toast("Batareya cheklovi o'chirilgan")
+            toast("Batareya cheklovi o'chirilgan ✔")
             return
         }
         try {
@@ -233,7 +259,6 @@ class MainActivity : AppCompatActivity() {
                         try {
                             val obj = JSONObject(respText)
                             val token = obj.getString("device_token")
-                            val iceJson = obj.optJSONArray("ice_servers")?.toString()
 
                             AgentConfig.savePairing(
                                 ctx = this@MainActivity,
@@ -241,14 +266,12 @@ class MainActivity : AppCompatActivity() {
                                 ws = ws,
                                 deviceId = deviceId,
                                 token = token,
-                                name = name,
-                                iceJson = iceJson
+                                name = name
                             )
                             updateDeviceInfo()
-                            // Bitta skaner -> darhol ulanish + asosiy ruxsatlarni bir marta so'rash
-                            startAgentService()
-                            requestEssentialPermissions()
-                        } catch (e: Exception) {
+                            startAgentService(forceReconnect = true)
+                            requestEssentialPermissions(fromButton = false)
+                        } catch (_: Exception) {
                             AgentState.update("Javob xatosi", false)
                         }
                     }
@@ -259,19 +282,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startAgentService() {
+    private fun startAgentService(forceReconnect: Boolean = false) {
         if (!AgentConfig.isPaired(this)) return
         val intent = Intent(this, RemoteControlService::class.java).apply {
-            action = RemoteControlService.ACTION_START
+            action = if (forceReconnect) RemoteControlService.ACTION_RECONNECT else RemoteControlService.ACTION_START
         }
         ContextCompat.startForegroundService(this, intent)
     }
 
     private fun updateDeviceInfo() {
-        if (AgentConfig.isPaired(this)) {
-            binding.tvDeviceInfo.text = AgentConfig.getApiUrl(this)
+        binding.tvDeviceInfo.text = if (AgentConfig.isPaired(this)) {
+            AgentConfig.getApiUrl(this)
         } else {
-            binding.tvDeviceInfo.text = "Bog'lanmagan"
+            "Bog'lanmagan"
         }
     }
 
