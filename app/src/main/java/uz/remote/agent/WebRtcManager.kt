@@ -5,6 +5,7 @@ import android.content.Intent
 import android.media.projection.MediaProjection
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import org.json.JSONArray
 import org.json.JSONObject
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
@@ -94,9 +95,7 @@ class WebRtcManager(
             videoTrack = factory.createVideoTrack("VIDEO_TRACK_1", videoSource)
             pc.addTrack(videoTrack, listOf("remote_stream"))
 
-            if (includeAudio) {
-                addMicTrack(pc)
-            }
+            if (includeAudio) addMicTrack(pc)
             createAndSendOffer(pc)
         } catch (e: Exception) {
             stopStreamInternal()
@@ -178,9 +177,7 @@ class WebRtcManager(
     }
 
     @Synchronized
-    fun stopStream() {
-        stopStreamInternal()
-    }
+    fun stopStream() = stopStreamInternal()
 
     @Synchronized
     fun release() {
@@ -195,69 +192,63 @@ class WebRtcManager(
     private fun stopStreamInternal() {
         remoteDescriptionSet = false
         pendingIceCandidates.clear()
-
-        try {
-            videoCapturer?.stopCapture()
-        } catch (_: Exception) {
-        }
-        try {
-            videoCapturer?.dispose()
-        } catch (_: Exception) {
-        }
+        try { videoCapturer?.stopCapture() } catch (_: Exception) {}
+        try { videoCapturer?.dispose() } catch (_: Exception) {}
         videoCapturer = null
-
-        try {
-            videoTrack?.dispose()
-        } catch (_: Exception) {
-        }
+        try { videoTrack?.dispose() } catch (_: Exception) {}
         videoTrack = null
-
-        try {
-            videoSource?.dispose()
-        } catch (_: Exception) {
-        }
+        try { videoSource?.dispose() } catch (_: Exception) {}
         videoSource = null
-
-        try {
-            audioTrack?.dispose()
-        } catch (_: Exception) {
-        }
+        try { audioTrack?.dispose() } catch (_: Exception) {}
         audioTrack = null
-
-        try {
-            audioSource?.dispose()
-        } catch (_: Exception) {
-        }
+        try { audioSource?.dispose() } catch (_: Exception) {}
         audioSource = null
-
-        try {
-            surfaceTextureHelper?.dispose()
-        } catch (_: Exception) {
-        }
+        try { surfaceTextureHelper?.dispose() } catch (_: Exception) {}
         surfaceTextureHelper = null
-
         try {
             peerConnection?.close()
             peerConnection?.dispose()
-        } catch (_: Exception) {
-        }
+        } catch (_: Exception) {}
         peerConnection = null
     }
 
     private fun addMicTrack(pc: PeerConnection) {
-        val constraints = MediaConstraints()
-        audioSource = factory.createAudioSource(constraints)
+        audioSource = factory.createAudioSource(MediaConstraints())
         audioTrack = factory.createAudioTrack("AUDIO_TRACK_1", audioSource)
         pc.addTrack(audioTrack, listOf("remote_stream"))
     }
 
+    private fun loadIceServers(): List<PeerConnection.IceServer> {
+        val servers = mutableListOf<PeerConnection.IceServer>()
+        try {
+            val arr = JSONArray(AgentConfig.getIceJson(context))
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val url = obj.optString("urls", "")
+                if (url.isNotBlank()) {
+                    val b = PeerConnection.IceServer.builder(url)
+                    val user = obj.optString("username", "")
+                    val cred = obj.optString("credential", "")
+                    if (user.isNotBlank()) b.setUsername(user)
+                    if (cred.isNotBlank()) b.setPassword(cred)
+                    servers.add(b.createIceServer())
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (servers.isEmpty()) {
+            servers.add(PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer())
+            servers.add(PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer())
+            servers.add(PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer())
+            servers.add(PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer())
+        }
+        return servers
+    }
+
     private fun createPeerConnection(): PeerConnection? {
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer()
-        )
-        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
+        val rtcConfig = PeerConnection.RTCConfiguration(loadIceServers()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
         }
 
         return factory.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
@@ -268,12 +259,10 @@ class WebRtcManager(
                     put("sdpMid", candidate.sdpMid ?: "0")
                     put("sdpMLineIndex", candidate.sdpMLineIndex)
                 }
-                sendSignal(
-                    JSONObject().apply {
-                        put("type", "webrtc_ice")
-                        put("candidate", candObj)
-                    }
-                )
+                sendSignal(JSONObject().apply {
+                    put("type", "webrtc_ice")
+                    put("candidate", candObj)
+                })
             }
 
             override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
@@ -303,12 +292,10 @@ class WebRtcManager(
                             put("type", "offer")
                             put("sdp", sdp.description)
                         }
-                        sendSignal(
-                            JSONObject().apply {
-                                put("type", "webrtc_offer")
-                                put("sdp", sdpJson)
-                            }
-                        )
+                        sendSignal(JSONObject().apply {
+                            put("type", "webrtc_offer")
+                            put("sdp", sdpJson)
+                        })
                     }
                 }, sdp)
             }
@@ -326,20 +313,17 @@ class WebRtcManager(
         wm.defaultDisplay.getRealMetrics(dm)
         val srcW = dm.widthPixels.coerceAtLeast(360)
         val srcH = dm.heightPixels.coerceAtLeast(640)
-        val maxSide = 720f
-        val scale = (maxSide / srcW.coerceAtMost(srcH)).coerceAtMost(1f)
+        val scale = (720f / srcW.coerceAtMost(srcH)).coerceAtMost(1f)
         val w = ((srcW * scale).toInt() / 2) * 2
         val h = ((srcH * scale).toInt() / 2) * 2
         return w.coerceAtLeast(240) to h.coerceAtLeast(320)
     }
 
     private fun sendError(message: String) {
-        sendSignal(
-            JSONObject().apply {
-                put("type", "error")
-                put("message", message)
-            }
-        )
+        sendSignal(JSONObject().apply {
+            put("type", "error")
+            put("message", message)
+        })
     }
 
     private open class SimpleSdpObserver : SdpObserver {

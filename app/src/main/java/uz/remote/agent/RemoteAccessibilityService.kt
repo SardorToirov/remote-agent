@@ -34,22 +34,16 @@ class RemoteAccessibilityService : AccessibilityService() {
         instance = null
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Maxsus event o'qish shart emas
-    }
-
-    override fun onInterrupt() {
-        // Hech narsa qilinmaydi
-    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
 
     fun performTap(normX: Float, normY: Float): Boolean {
         val dm = resources.displayMetrics
         val x = normX.coerceIn(0f, 1f) * dm.widthPixels
         val y = normY.coerceIn(0f, 1f) * dm.heightPixels
-
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 80))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 70))
             .build()
         return dispatchGesture(gesture, null, null)
     }
@@ -61,9 +55,7 @@ class RemoteAccessibilityService : AccessibilityService() {
             lineTo(x2.coerceIn(0f, 1f) * dm.widthPixels, y2.coerceIn(0f, 1f) * dm.heightPixels)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(
-                GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(80L, 2000L))
-            )
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(80L, 2000L)))
             .build()
         return dispatchGesture(gesture, null, null)
     }

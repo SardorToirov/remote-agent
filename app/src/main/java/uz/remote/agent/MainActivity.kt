@@ -9,8 +9,10 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -27,19 +29,19 @@ import okhttp3.Response
 import org.json.JSONObject
 import uz.remote.agent.databinding.ActivityMainBinding
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
-    private val httpClient = OkHttpClient()
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
 
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents
-        if (raw.isNullOrBlank()) {
-            toast("Skaner bekor qilindi")
-            return@registerForActivityResult
-        }
-        handleQrResult(raw)
+        if (!raw.isNullOrBlank()) handleQrResult(raw)
     }
 
     private val runtimePermsLauncher = registerForActivityResult(
@@ -54,10 +56,8 @@ class MainActivity : AppCompatActivity() {
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             AgentState.screenProjectionResultCode = result.resultCode
             AgentState.screenProjectionData = result.data
-            toast("Ekran ulashishga ruxsat saqlandi")
+            toast("Ekran ulashishga tayyor")
             updatePermissionsSummary()
-        } else {
-            toast("Ekran ruxsati berilmadi")
         }
     }
 
@@ -66,57 +66,58 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.etDeviceName.setText(AgentConfig.getDeviceName(this))
-
         AgentState.setListener { text, connected ->
             binding.tvStatus.text = text
-            val colorRes = if (connected) R.color.accent_green else R.color.accent_amber
-            binding.tvStatus.setTextColor(ContextCompat.getColor(this, colorRes))
+            binding.tvBadge.text = if (connected) "Online" else "Offline"
+            val colorRes = if (connected) R.color.accent_green else R.color.text_secondary
+            binding.tvBadge.setTextColor(ContextCompat.getColor(this, colorRes))
         }
 
         binding.btnScanQr.setOnClickListener {
-            val name = binding.etDeviceName.text?.toString()?.trim().orEmpty()
-            if (name.isNotBlank()) AgentConfig.saveDeviceName(this, name)
             val options = ScanOptions().apply {
                 setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                setPrompt("PC paneldagi QR kodni ramka ichiga keltiring")
-                setBeepEnabled(true)
+                setPrompt("PC paneldagi QR kodni skaner qiling")
+                setBeepEnabled(false)
                 setOrientationLocked(true)
             }
             qrLauncher.launch(options)
         }
 
-        binding.btnRuntimePerms.setOnClickListener { requestRuntimePermissions() }
+        binding.btnToggleSettings.setOnClickListener {
+            val showing = binding.settingsPanel.visibility == View.VISIBLE
+            binding.settingsPanel.visibility = if (showing) View.GONE else View.VISIBLE
+            binding.btnToggleSettings.text = if (showing) {
+                "Qo'shimcha ruxsatlar va sozlamalar ▾"
+            } else {
+                "Qo'shimcha ruxsatlar va sozlamalar ▴"
+            }
+        }
 
+        binding.btnRuntimePerms.setOnClickListener { requestEssentialPermissions() }
+        binding.btnStoragePerm.setOnClickListener { requestStorageAccess() }
         binding.btnAccessibility.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-
         binding.btnBattery.setOnClickListener { requestIgnoreBatteryOptimization() }
-
         binding.btnScreenConsent.setOnClickListener {
             val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             screenConsentLauncher.launch(mgr.createScreenCaptureIntent())
         }
 
-        binding.btnStartService.setOnClickListener { startAgentService() }
-
+        binding.btnReconnect.setOnClickListener { startAgentService() }
         binding.btnStopService.setOnClickListener {
-            val intent = Intent(this, RemoteControlService::class.java).apply {
+            startService(Intent(this, RemoteControlService::class.java).apply {
                 action = RemoteControlService.ACTION_STOP
-            }
-            startService(intent)
+            })
         }
-
         binding.btnResetPairing.setOnClickListener {
-            val stopIntent = Intent(this, RemoteControlService::class.java).apply {
+            startService(Intent(this, RemoteControlService::class.java).apply {
                 action = RemoteControlService.ACTION_STOP
-            }
-            startService(stopIntent)
+            })
             AgentConfig.clearPairing(this)
             updateDeviceInfo()
-            AgentState.update("Ulanmagan", false)
-            toast("Bog'lanish tozalandi")
+            AgentState.update("Ulanish uchun QR kodni skaner qiling", false)
+            toast("Tozalandi")
         }
 
         updateDeviceInfo()
@@ -138,29 +139,52 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun requestRuntimePermissions() {
-        val perms = mutableListOf(
-            Manifest.permission.CAMERA,
-            Manifest.permission.RECORD_AUDIO
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    private fun requestEssentialPermissions() {
+        val perms = mutableListOf<String>()
+        if (!hasPerm(Manifest.permission.CAMERA)) perms.add(Manifest.permission.CAMERA)
+        if (!hasPerm(Manifest.permission.RECORD_AUDIO)) perms.add(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPerm(Manifest.permission.POST_NOTIFICATIONS)) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        runtimePermsLauncher.launch(perms.toTypedArray())
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2 && !hasPerm(Manifest.permission.READ_EXTERNAL_STORAGE)) {
+            perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        if (perms.isNotEmpty()) runtimePermsLauncher.launch(perms.toTypedArray())
+    }
+
+    private fun requestStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Environment.isExternalStorageManager()) {
+                toast("Fayl ruxsati yoqilgan")
+                return
+            }
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            runtimePermsLauncher.launch(
+                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            )
+        }
     }
 
     private fun requestIgnoreBatteryOptimization() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            toast("Batareya cheklovi allaqachon o'chirilgan")
+            toast("Batareya cheklovi o'chirilgan")
             return
         }
         try {
-            val intent = Intent(
-                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:$packageName")
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
             )
-            startActivity(intent)
         } catch (_: Exception) {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
@@ -174,8 +198,7 @@ class MainActivity : AppCompatActivity() {
             val ownerKey = qr.getString("owner_key")
 
             val deviceId = AgentConfig.getOrCreateDeviceId(this)
-            val name = binding.etDeviceName.text?.toString()?.trim().takeUnless { it.isNullOrBlank() }
-                ?: Build.MODEL
+            val name = Build.MODEL
             val model = "${Build.MANUFACTURER} ${Build.MODEL}"
 
             val bodyJson = JSONObject().apply {
@@ -185,7 +208,7 @@ class MainActivity : AppCompatActivity() {
                 put("model", model)
             }
 
-            AgentState.update("Serverda ro'yxatdan o'tmoqda...", false)
+            AgentState.update("Ulanmoqda...", false)
 
             val req = Request.Builder()
                 .url("$api/api/pair")
@@ -195,7 +218,7 @@ class MainActivity : AppCompatActivity() {
             httpClient.newCall(req).enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     runOnUiThread {
-                        AgentState.update("Serverga ulanib bo'lmadi: ${e.message}", false)
+                        AgentState.update("Serverga ulanib bo'lmadi", false)
                         toast("Xato: ${e.message}")
                     }
                 }
@@ -204,14 +227,13 @@ class MainActivity : AppCompatActivity() {
                     val respText = response.body?.string().orEmpty()
                     runOnUiThread {
                         if (!response.isSuccessful) {
-                            AgentState.update("Pairing xatosi (${response.code})", false)
-                            toast("Pairing xatosi: $respText")
+                            AgentState.update("QR rad etildi (${response.code})", false)
                             return@runOnUiThread
                         }
                         try {
                             val obj = JSONObject(respText)
                             val token = obj.getString("device_token")
-                            val status = obj.optString("status", "pending")
+                            val iceJson = obj.optJSONArray("ice_servers")?.toString()
 
                             AgentConfig.savePairing(
                                 ctx = this@MainActivity,
@@ -220,28 +242,25 @@ class MainActivity : AppCompatActivity() {
                                 deviceId = deviceId,
                                 token = token,
                                 name = name,
-                                status = status
+                                iceJson = iceJson
                             )
                             updateDeviceInfo()
-                            toast("Bog'landi! Endi PC panelda 'Tasdiqlash' ni bosing")
+                            // Bitta skaner -> darhol ulanish + asosiy ruxsatlarni bir marta so'rash
                             startAgentService()
+                            requestEssentialPermissions()
                         } catch (e: Exception) {
-                            AgentState.update("Javobni o'qishda xato", false)
-                            toast("Xato: ${e.message}")
+                            AgentState.update("Javob xatosi", false)
                         }
                     }
                 }
             })
-        } catch (e: Exception) {
-            toast("Noto'g'ri QR kod! PC paneldagi QR kodni skaner qiling.")
+        } catch (_: Exception) {
+            toast("Noto'g'ri QR kod")
         }
     }
 
     private fun startAgentService() {
-        if (!AgentConfig.isPaired(this)) {
-            toast("Avval PC paneldagi QR kodni skaner qiling")
-            return
-        }
+        if (!AgentConfig.isPaired(this)) return
         val intent = Intent(this, RemoteControlService::class.java).apply {
             action = RemoteControlService.ACTION_START
         }
@@ -250,12 +269,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateDeviceInfo() {
         if (AgentConfig.isPaired(this)) {
-            val api = AgentConfig.getApiUrl(this)
-            val id = AgentConfig.getOrCreateDeviceId(this)
-            val status = AgentConfig.getPairStatus(this)
-            binding.tvDeviceInfo.text = "Server: $api\nID: $id\nHolat: $status"
+            binding.tvDeviceInfo.text = AgentConfig.getApiUrl(this)
         } else {
-            binding.tvDeviceInfo.text = "Qurilma hali QR kod bilan bog'lanmagan"
+            binding.tvDeviceInfo.text = "Bog'lanmagan"
         }
     }
 
@@ -266,26 +282,21 @@ class MainActivity : AppCompatActivity() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val batOk = pm.isIgnoringBatteryOptimizations(packageName)
         val scrOk = AgentState.hasScreenConsent()
+        val filesOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            hasPerm(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
 
-        val notifOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            hasPerm(Manifest.permission.POST_NOTIFICATIONS)
-        } else true
-
-        fun mark(ok: Boolean) = if (ok) "✅ Yoqilgan" else "❌ Yoqilmagan"
-
+        fun m(ok: Boolean) = if (ok) "● Yoqilgan" else "○ Yoqilmagan"
         binding.tvPermissionsSummary.text =
-            "Kamera: ${mark(camOk)}\n" +
-            "Mikrofon: ${mark(micOk)}\n" +
-            "Bildirishnoma: ${mark(notifOk)}\n" +
-            "Bosish (Accessibility): ${mark(accOk)}\n" +
-            "Batareya cheklovi o'chirilgan: ${mark(batOk)}\n" +
-            "Ekran ulashish ruxsati: ${mark(scrOk)}"
+            "Kamera: ${m(camOk)}   |   Mikrofon: ${m(micOk)}\n" +
+            "Fayllar (Terminal): ${m(filesOk)}   |   Bosish: ${m(accOk)}\n" +
+            "Batareya: ${m(batOk)}   |   Ekran: ${m(scrOk)}"
     }
 
     private fun hasPerm(p: String): Boolean =
         ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun toast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-    }
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 }

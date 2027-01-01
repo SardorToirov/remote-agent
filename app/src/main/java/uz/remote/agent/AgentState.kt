@@ -8,7 +8,7 @@ object AgentState {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
-    var statusText: String = "Ulanmagan"
+    var statusText: String = "Ulanish uchun QR kodni skaner qiling"
         private set
 
     @Volatile
@@ -42,7 +42,6 @@ object AgentState {
     fun consumeScreenConsent(): Pair<Int, Intent>? {
         val code = screenProjectionResultCode
         val data = screenProjectionData ?: return null
-        // Android 14+ da bitta MediaProjection ruxsat tokeni qayta ishlatilmaydi
         screenProjectionResultCode = 0
         screenProjectionData = null
         return code to data

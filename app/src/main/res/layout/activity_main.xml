@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
@@ -10,208 +9,199 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="18dp">
+        android:padding="20dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Remote Agent"
-            android:textColor="@color/text_primary"
-            android:textSize="24sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="PC boshqaruv paneliga doimiy bog'lanish ilovasi"
-            android:textColor="@color/text_secondary"
-            android:textSize="13sp" />
-
-        <!-- Status Card -->
+        <!-- Minimal Header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@color/card_dark"
-            android:orientation="vertical"
-            android:padding="14dp">
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingVertical="6dp">
 
             <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Remote Agent"
+                android:textColor="@color/text_primary"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="ULANISH HOLATI"
+                android:background="@color/card_dark"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="4dp"
+                android:text="Offline"
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Compact Status Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@color/card_dark"
+            android:orientation="vertical"
+            android:padding="16dp">
 
             <TextView
                 android:id="@+id/tvStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="Ulanmagan"
-                android:textColor="@color/accent_amber"
-                android:textSize="16sp"
+                android:text="Ulanish uchun QR kodni skaner qiling"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvDeviceInfo"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="Qurilma hali QR kod bilan bog'lanmagan"
+                android:layout_marginTop="6dp"
+                android:text="Bog'lanmagan"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Device Name -->
-        <com.google.android.material.textfield.TextInputLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:hint="Telefon nomi (PC ro'yxatida ko'rinadi)"
-            app:boxStrokeColor="@color/accent_blue"
-            app:hintTextColor="@color/text_secondary">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etDeviceName"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text"
-                android:textColor="@color/text_primary" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <!-- Step 1: QR Scan -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="1-QADAM: PC PANEL QR KODINI SKANER QILING"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
+        <!-- Main 1-tap Scan Button -->
         <Button
             android:id="@+id/btnScanQr"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="16dp"
             android:backgroundTint="@color/accent_blue"
-            android:paddingVertical="12dp"
-            android:text="QR kodni skaner qilish"
-            android:textColor="@color/text_primary" />
+            android:paddingVertical="14dp"
+            android:text="QR Skanerlash va Ulash"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
 
-        <!-- Step 2: Permissions -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="2-QADAM: RUXSATLARNI YOQISH"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvPermissionsSummary"
+        <!-- Minimal quick toggle for optional settings -->
+        <Button
+            android:id="@+id/btnToggleSettings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="@color/card_dark"
-            android:lineSpacingExtra="4dp"
-            android:padding="12dp"
-            android:textColor="@color/text_primary"
+            android:layout_marginTop="10dp"
+            android:backgroundTint="@color/card_dark"
+            android:paddingVertical="10dp"
+            android:text="Qo'shimcha ruxsatlar va sozlamalar ▾"
+            android:textAllCaps="false"
+            android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
-        <Button
-            android:id="@+id/btnRuntimePerms"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:backgroundTint="@color/card_dark"
-            android:text="Kamera / Mikrofon / Bildirishnoma ruxsati"
-            android:textColor="@color/text_primary" />
-
-        <Button
-            android:id="@+id/btnAccessibility"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:backgroundTint="@color/card_dark"
-            android:text="Ekranni bosish (Accessibility) sozlamasi"
-            android:textColor="@color/text_primary" />
-
-        <Button
-            android:id="@+id/btnBattery"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:backgroundTint="@color/card_dark"
-            android:text="Batareya cheklovini o'chirish (fonda ishlash)"
-            android:textColor="@color/text_primary" />
-
-        <Button
-            android:id="@+id/btnScreenConsent"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:backgroundTint="@color/accent_green"
-            android:text="Ekran ulashishga ruxsat berish"
-            android:textColor="@color/text_primary" />
-
-        <!-- Step 3: Service control -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:text="3-QADAM: XIZMATNI BOSHQARISH"
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
+        <!-- Collapsible Settings Panel -->
         <LinearLayout
+            android:id="@+id/settingsPanel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
+            android:layout_marginTop="10dp"
+            android:background="@color/card_dark"
+            android:orientation="vertical"
+            android:padding="14dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/tvPermissionsSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="4dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
 
             <Button
-                android:id="@+id/btnStartService"
-                android:layout_width="0dp"
+                android:id="@+id/btnRuntimePerms"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:backgroundTint="@color/accent_green"
-                android:text="Ulash"
+                android:layout_marginTop="10dp"
+                android:backgroundTint="@color/border_dark"
+                android:text="Kamera / Mikrofon ruxsati"
+                android:textAllCaps="false"
                 android:textColor="@color/text_primary" />
 
             <Button
-                android:id="@+id/btnStopService"
-                android:layout_width="0dp"
+                android:id="@+id/btnStoragePerm"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:backgroundTint="@color/accent_red"
-                android:text="To'xtatish"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/border_dark"
+                android:text="Fayl ko'chirish ruxsati (Terminal)"
+                android:textAllCaps="false"
                 android:textColor="@color/text_primary" />
+
+            <Button
+                android:id="@+id/btnAccessibility"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/border_dark"
+                android:text="Ekranni bosish (Accessibility)"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary" />
+
+            <Button
+                android:id="@+id/btnBattery"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/border_dark"
+                android:text="Fonda uzilmaslik (Batareya)"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary" />
+
+            <Button
+                android:id="@+id/btnScreenConsent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/border_dark"
+                android:text="Ekran ulashish ruxsati"
+                android:textAllCaps="false"
+                android:textColor="@color/text_primary" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnReconnect"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="5dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/accent_green"
+                    android:text="Qayta ulash"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary" />
+
+                <Button
+                    android:id="@+id/btnStopService"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/accent_red"
+                    android:text="Uzish"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btnResetPairing"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/bg_dark"
+                android:text="Bog'lanishni tozalash"
+                android:textAllCaps="false"
+                android:textColor="@color/text_secondary" />
         </LinearLayout>
-
-        <Button
-            android:id="@+id/btnResetPairing"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:backgroundTint="@color/border_dark"
-            android:text="Bog'lanishni tozalash (boshqa QR)"
-            android:textColor="@color/text_primary" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="Eslatma: Android 13+ da APK o'rnatilgach Accessibility o'chirilgan bo'lsa: Sozlamalar → Ilovalar → Remote Agent → 3 nuqta → Cheklangan sozlamalarga ruxsat berish ni yoqing."
-            android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
 
     </LinearLayout>
 </ScrollView>
