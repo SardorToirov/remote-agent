@@ -39,19 +39,19 @@ import java.util.concurrent.atomic.AtomicLong
 class RemoteControlService : Service() {
 
     companion object {
+        const val ACTION_LISTEN_LOCAL = "uz.remote.agent.ACTION_LISTEN_LOCAL"
         const val ACTION_START = "uz.remote.agent.ACTION_START"
         const val ACTION_RECONNECT = "uz.remote.agent.ACTION_RECONNECT"
         const val ACTION_STOP = "uz.remote.agent.ACTION_STOP"
         const val ACTION_START_SCREEN_NOW = "uz.remote.agent.ACTION_START_SCREEN_NOW"
 
-        private const val CHANNEL_ID = "remote_agent_v3"
+        private const val CHANNEL_ID = "remote_agent_v41"
         private const val NOTIF_ID = 101
         private const val SCREEN_REQ_NOTIF_ID = 102
     }
 
-    // pingInterval=0 -> Cloudflare/4G da OkHttp RFC ping bilan to'qnashmaslik uchun JSON heartbeat ishlatamiz
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
         .pingInterval(0, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .retryOnConnectionFailure(true)
@@ -70,12 +70,24 @@ class RemoteControlService : Service() {
     @Volatile
     private var lastActivityMs = 0L
 
+    @Volatile
+    private var activeApiUrl: String = ""
+
     private var wsUrl: String = ""
+    private var useFallbackNext = false
     private var shouldRun = false
     private var reconnectDelay = 2000L
     private var reconnectRunnable: Runnable? = null
+
+    private var fgsCamera = false
+    private var fgsMic = false
+    private var fgsScreen = false
+    private var fgsLocation = false
+
     private var mediaStreamer: DirectMediaStreamer? = null
     private var terminalManager: TerminalManager? = null
+    private var locationHelper: LocationHelper? = null
+    private var localWakeupServer: LocalWakeupServer? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var networkWatcherReady = false
     private var wakeLock: PowerManager.WakeLock? = null
@@ -83,18 +95,18 @@ class RemoteControlService : Service() {
 
     private val watchdogRunnable = object : Runnable {
         override fun run() {
-            if (!shouldRun) return
-            val ws = webSocket
-            if (ws != null && AgentState.isConnected) {
-                val idle = System.currentTimeMillis() - lastActivityMs
-                if (idle > 45_000L) {
-                    // Server 45 soniya javob bermadi -> qayta ulanish
-                    connectWebSocket(force = true)
-                } else {
-                    sendJson(JSONObject().apply {
-                        put("type", "ping")
-                        put("ts", System.currentTimeMillis())
-                    })
+            if (shouldRun) {
+                val ws = webSocket
+                if (ws != null && AgentState.isConnected) {
+                    val idle = System.currentTimeMillis() - lastActivityMs
+                    if (idle > 45_000L) {
+                        connectWebSocket(force = true)
+                    } else {
+                        sendJson(JSONObject().apply {
+                            put("type", "ping")
+                            put("ts", System.currentTimeMillis())
+                        })
+                    }
                 }
             }
             handler.postDelayed(this, 15_000L)
@@ -111,15 +123,51 @@ class RemoteControlService : Service() {
             sendInfo = { msg -> sendInfo(msg) },
             sendError = { msg -> sendError(msg) },
             onStopped = {
-                releaseWakeLock()
-                updateForegroundType(false, false, false)
+                fgsCamera = false
+                fgsMic = false
+                fgsScreen = false
+                releaseWakeLockIfIdle()
+                applyForegroundMask()
             }
         )
         terminalManager = TerminalManager(
             context = this,
             httpClient = client,
+            getActiveApiUrl = { activeApiUrl.ifBlank { AgentConfig.getApiUrl(this) } },
+            onRequestLocation = { cmdExecutor.execute { handleGetLocation() } },
             sendJson = { payload -> sendJson(payload) }
         )
+        locationHelper = LocationHelper(
+            context = this,
+            getBattery = { terminalManager?.getDeviceInfoJson()?.optInt("battery", -1) ?: -1 },
+            getNetwork = { terminalManager?.getDeviceInfoJson()?.optString("network", "") ?: "" },
+            sendJson = { payload -> sendJson(payload) },
+            sendError = { msg -> sendError(msg) },
+            sendInfo = { msg -> sendInfo(msg) }
+        )
+        localWakeupServer = LocalWakeupServer(
+            context = this,
+            getBatteryLevel = { terminalManager?.getDeviceInfoJson()?.optInt("battery", -1) ?: -1 },
+            onDirectConnect = { api, ws, fallbackApi, fallbackWs, deviceId, token, name ->
+                AgentConfig.savePairing(
+                    ctx = this@RemoteControlService,
+                    api = api,
+                    ws = ws,
+                    deviceId = deviceId,
+                    token = token,
+                    name = name,
+                    fallbackApi = fallbackApi,
+                    fallbackWs = fallbackWs
+                )
+                handler.post {
+                    shouldRun = true
+                    useFallbackNext = false
+                    reconnectDelay = 1500L
+                    ensureConnected(force = true)
+                }
+            }
+        )
+        localWakeupServer?.start()
         registerNetworkWatcher()
         handler.postDelayed(watchdogRunnable, 15_000L)
     }
@@ -131,22 +179,28 @@ class RemoteControlService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START_SCREEN_NOW -> {
-                shouldRun = true
                 promoteForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                ensureConnected(force = false)
+                if (AgentConfig.isPaired(this)) {
+                    shouldRun = true
+                    ensureConnected(force = false)
+                }
                 cmdExecutor.execute { startScreenCaptureIfReady() }
                 return START_STICKY
             }
         }
 
+        promoteForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        localWakeupServer?.start()
+
         if (!AgentConfig.isPaired(this)) {
-            AgentState.update("Bog'lanmagan", false)
-            stopSelf()
-            return START_NOT_STICKY
+            shouldRun = false
+            val ip = LocalWakeupServer.getLocalIpv4()
+            AgentState.update("Wi-Fi da tayyor ($ip) — PC dan ulang", false)
+            updateNotification("Wi-Fi IP: $ip (PC kutilmoqda)")
+            return START_STICKY
         }
 
         shouldRun = true
-        promoteForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         val force = intent?.action == ACTION_RECONNECT
         ensureConnected(force = force)
         return START_STICKY
@@ -163,7 +217,7 @@ class RemoteControlService : Service() {
                     }
                     handler.post {
                         if (shouldRun && !AgentState.isConnected && !isConnecting && webSocket == null) {
-                            reconnectDelay = 2000L
+                            reconnectDelay = 1500L
                             connectWebSocket(force = false)
                         }
                     }
@@ -175,28 +229,38 @@ class RemoteControlService : Service() {
         }
     }
 
-    private fun buildWsUrl(): String {
-        val baseWs = AgentConfig.getWsUrl(this)
+    private fun buildEndpoints(useFallback: Boolean): Pair<String, String> {
+        val primaryWs = AgentConfig.getWsUrl(this)
+        val primaryApi = AgentConfig.getApiUrl(this)
+        val fallbackWs = AgentConfig.getFallbackWsUrl(this)
+        val fallbackApi = AgentConfig.getFallbackApiUrl(this)
+
+        val chosenBaseWs = if (useFallback && fallbackWs.isNotBlank()) fallbackWs else primaryWs
+        val chosenBaseApi = if (useFallback && fallbackApi.isNotBlank()) fallbackApi else primaryApi
         val deviceId = AgentConfig.getOrCreateDeviceId(this)
         val token = AgentConfig.getDeviceToken(this)
-        return "$baseWs/ws/phone/$deviceId?token=$token"
+        val fullWs = if (chosenBaseWs.isNotBlank()) "$chosenBaseWs/ws/phone/$deviceId?token=$token" else ""
+        return fullWs to chosenBaseApi
     }
 
     private fun ensureConnected(force: Boolean) {
         if (!AgentConfig.isPaired(this)) return
-        val targetUrl = buildWsUrl()
+        val (targetUrl, _) = buildEndpoints(useFallback = false)
         val urlChanged = targetUrl != wsUrl
         wsUrl = targetUrl
 
         if (!force && !urlChanged && (AgentState.isConnected || isConnecting) && webSocket != null) {
             return
         }
-        reconnectDelay = 2000L
+        reconnectDelay = 1500L
         connectWebSocket(force = true)
     }
 
     private fun connectWebSocket(force: Boolean) {
-        if (!shouldRun || wsUrl.isBlank()) return
+        if (!shouldRun) return
+        val (chosenUrl, chosenApi) = buildEndpoints(useFallback = useFallbackNext)
+        wsUrl = chosenUrl
+        if (wsUrl.isBlank()) return
         if (!force && (AgentState.isConnected || isConnecting) && webSocket != null) return
 
         cancelReconnect()
@@ -217,7 +281,8 @@ class RemoteControlService : Service() {
                     return
                 }
                 isConnecting = false
-                reconnectDelay = 2000L
+                reconnectDelay = 1500L
+                activeApiUrl = chosenApi
                 lastActivityMs = System.currentTimeMillis()
                 AgentState.update("Ulandi (Online)", true)
                 updateNotification("PC bilan aloqa faol")
@@ -239,7 +304,10 @@ class RemoteControlService : Service() {
                 isConnecting = false
                 webSocket = null
                 mediaStreamer?.stopAll()
-                releaseWakeLock()
+                fgsCamera = false
+                fgsMic = false
+                fgsScreen = false
+                releaseWakeLockIfIdle()
                 when (code) {
                     4000 -> {}
                     4003 -> {
@@ -247,11 +315,11 @@ class RemoteControlService : Service() {
                         scheduleReconnect(4000L)
                     }
                     4001 -> {
-                        AgentState.update("Kalit mos emas — qayta QR skaner qiling", false)
+                        AgentState.update("PC dan qayta ulang", false)
                         shouldRun = false
                     }
                     else -> {
-                        AgentState.update("Aloqa uzildi ($code). Qayta ulanmoqda...", false)
+                        AgentState.update("Qayta ulanmoqda...", false)
                         scheduleBackoffReconnect()
                     }
                 }
@@ -262,12 +330,16 @@ class RemoteControlService : Service() {
                 isConnecting = false
                 webSocket = null
                 mediaStreamer?.stopAll()
-                releaseWakeLock()
+                fgsCamera = false
+                fgsMic = false
+                fgsScreen = false
+                releaseWakeLockIfIdle()
                 if (shouldRun) {
-                    val code = response?.code
-                    val detail = if (code != null) "HTTP $code" else (t.javaClass.simpleName)
-                    AgentState.update("Qayta ulanmoqda ($detail)...", false)
-                    updateNotification("Qayta ulanish kutilmoqda")
+                    if (AgentConfig.getFallbackWsUrl(this@RemoteControlService).isNotBlank()) {
+                        useFallbackNext = !useFallbackNext
+                    }
+                    AgentState.update("Qayta ulanmoqda...", false)
+                    updateNotification("Wi-Fi IP: ${LocalWakeupServer.getLocalIpv4()}")
                     scheduleBackoffReconnect()
                 }
             }
@@ -287,13 +359,18 @@ class RemoteControlService : Service() {
                 "command" -> {
                     val action = msg.optString("action")
                     val params = msg.optJSONObject("params")
-                    // Barcha og'ir buyruqlarni alohida oqimda bajaramiz — WebSocket hech qachon qotmaydi!
                     cmdExecutor.execute { handleCommand(action, params) }
                 }
             }
         } catch (e: Exception) {
             sendError("Xabar xatosi: ${e.message}")
         }
+    }
+
+    private fun handleGetLocation() {
+        fgsLocation = true
+        applyForegroundMask()
+        locationHelper?.fetchSingleLocation()
     }
 
     private fun handleCommand(action: String, params: JSONObject?) {
@@ -325,6 +402,21 @@ class RemoteControlService : Service() {
             }
             "torch_toggle" -> toggleTorch()
             "device_info" -> sendDeviceInfo()
+            "get_location" -> handleGetLocation()
+            "start_location_track" -> {
+                val interval = params?.optLong("interval_ms", 8000L) ?: 8000L
+                fgsLocation = true
+                acquireWakeLock()
+                applyForegroundMask()
+                locationHelper?.startLiveTracking(interval)
+            }
+            "stop_location_track" -> {
+                locationHelper?.stopLiveTracking()
+                fgsLocation = false
+                releaseWakeLockIfIdle()
+                applyForegroundMask()
+                sendInfo("Jonli GPS kuzatuv to'xtatildi")
+            }
             "terminal" -> {
                 val cmd = params?.optString("cmd", "") ?: ""
                 val cwd = params?.optString("cwd", "")
@@ -336,32 +428,44 @@ class RemoteControlService : Service() {
             }
             "file_push" -> {
                 val url = params?.optString("url", "") ?: ""
+                val pathOnly = params?.optString("path_only", "") ?: ""
                 val filename = params?.optString("filename", "file.bin") ?: "file.bin"
                 val dest = params?.optString("dest_dir", "/sdcard/Download") ?: "/sdcard/Download"
-                if (url.isNotBlank()) terminalManager?.pushFile(url, filename, dest)
+                if (url.isNotBlank() || pathOnly.isNotBlank()) {
+                    terminalManager?.pushFile(url, pathOnly, filename, dest)
+                }
             }
             "start_camera" -> {
                 if (!hasPermission(Manifest.permission.CAMERA)) {
-                    return sendError("Telefonda Kamera ruxsati berilmagan (Ilova sozlamalaridan yoqing)")
+                    return sendError("Telefonda Kamera ruxsati berilmagan")
                 }
                 val hasMic = hasPermission(Manifest.permission.RECORD_AUDIO)
+                fgsCamera = true
+                fgsMic = hasMic
+                fgsScreen = false
                 acquireWakeLock()
-                updateForegroundType(includeCamera = true, includeMic = hasMic, includeScreen = false)
+                applyForegroundMask()
                 mediaStreamer?.startCamera(params?.optString("facing", "back") ?: "back", includeAudio = hasMic)
             }
             "start_mic" -> {
                 if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
-                    return sendError("Telefonda Mikrofon ruxsati berilmagan (Ilova sozlamalaridan yoqing)")
+                    return sendError("Telefonda Mikrofon ruxsati berilmagan")
                 }
+                fgsCamera = false
+                fgsMic = true
+                fgsScreen = false
                 acquireWakeLock()
-                updateForegroundType(includeCamera = false, includeMic = true, includeScreen = false)
+                applyForegroundMask()
                 mediaStreamer?.startMicOnly()
             }
             "start_screen" -> startScreenCaptureIfReady()
             "stop_stream" -> {
                 mediaStreamer?.stopAll()
-                releaseWakeLock()
-                updateForegroundType(false, false, false)
+                fgsCamera = false
+                fgsMic = false
+                fgsScreen = false
+                releaseWakeLockIfIdle()
+                applyForegroundMask()
             }
         }
     }
@@ -395,8 +499,11 @@ class RemoteControlService : Service() {
             showScreenConsentNotification()
             return
         }
+        fgsCamera = false
+        fgsMic = false
+        fgsScreen = true
         acquireWakeLock()
-        updateForegroundType(includeCamera = false, includeMic = false, includeScreen = true)
+        applyForegroundMask()
         mediaStreamer?.startScreen(consent.first, consent.second)
     }
 
@@ -406,17 +513,13 @@ class RemoteControlService : Service() {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RemoteAgent:StreamLock")
             }
-            if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(30 * 60 * 1000L)
-            }
-        } catch (_: Exception) {
-        }
+            if (wakeLock?.isHeld == false) wakeLock?.acquire(30 * 60 * 1000L)
+        } catch (_: Exception) {}
     }
 
-    private fun releaseWakeLock() {
-        try {
-            if (wakeLock?.isHeld == true) wakeLock?.release()
-        } catch (_: Exception) {
+    private fun releaseWakeLockIfIdle() {
+        if (!fgsCamera && !fgsMic && !fgsScreen && !(locationHelper?.isTracking() ?: false)) {
+            try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         }
     }
 
@@ -428,25 +531,15 @@ class RemoteControlService : Service() {
     }
 
     private fun sendBinaryFrame(bytes: ByteArray): Boolean {
-        return try {
-            webSocket?.send(bytes.toByteString()) ?: false
-        } catch (_: Exception) {
-            false
-        }
+        return try { webSocket?.send(bytes.toByteString()) ?: false } catch (_: Exception) { false }
     }
 
     private fun sendError(message: String) {
-        sendJson(JSONObject().apply {
-            put("type", "error")
-            put("message", message)
-        })
+        sendJson(JSONObject().apply { put("type", "error"); put("message", message) })
     }
 
     private fun sendInfo(message: String) {
-        sendJson(JSONObject().apply {
-            put("type", "info")
-            put("message", message)
-        })
+        sendJson(JSONObject().apply { put("type", "info"); put("message", message) })
     }
 
     private fun vibrate(ms: Long) {
@@ -463,7 +556,7 @@ class RemoteControlService : Service() {
 
     private fun scheduleBackoffReconnect() {
         scheduleReconnect(reconnectDelay)
-        reconnectDelay = (reconnectDelay * 2).coerceAtMost(10_000L)
+        reconnectDelay = (reconnectDelay * 2).coerceAtMost(8000L)
     }
 
     private fun scheduleReconnect(delayMs: Long) {
@@ -531,14 +624,17 @@ class RemoteControlService : Service() {
         }
     }
 
-    private fun updateForegroundType(includeCamera: Boolean, includeMic: Boolean, includeScreen: Boolean) {
+    private fun applyForegroundMask() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         var mask = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (includeCamera && hasPermission(Manifest.permission.CAMERA)) mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-            if (includeMic && hasPermission(Manifest.permission.RECORD_AUDIO)) mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        if (fgsLocation && (hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) || hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION))) {
+            mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
         }
-        if (includeScreen) mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (fgsCamera && hasPermission(Manifest.permission.CAMERA)) mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            if (fgsMic && hasPermission(Manifest.permission.RECORD_AUDIO)) mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        }
+        if (fgsScreen) mask = mask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         promoteForeground(mask)
     }
 
@@ -547,11 +643,17 @@ class RemoteControlService : Service() {
         connSeq.incrementAndGet()
         isConnecting = false
         cancelReconnect()
+        locationHelper?.stopLiveTracking()
         mediaStreamer?.stopAll()
-        releaseWakeLock()
+        localWakeupServer?.stop()
+        fgsCamera = false
+        fgsMic = false
+        fgsScreen = false
+        fgsLocation = false
+        releaseWakeLockIfIdle()
         try { webSocket?.close(1000, "Stopped") } catch (_: Exception) {}
         webSocket = null
-        AgentState.update("Uzilgan", false)
+        AgentState.update("To'xtatilgan", false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -567,8 +669,14 @@ class RemoteControlService : Service() {
                 (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)
             }
         } catch (_: Exception) {}
+        locationHelper?.stopLiveTracking()
+        localWakeupServer?.stop()
         mediaStreamer?.stopAll()
-        releaseWakeLock()
+        fgsCamera = false
+        fgsMic = false
+        fgsScreen = false
+        fgsLocation = false
+        releaseWakeLockIfIdle()
         terminalManager?.shutdown()
         cmdExecutor.shutdownNow()
         try { webSocket?.close(1000, "Destroyed") } catch (_: Exception) {}

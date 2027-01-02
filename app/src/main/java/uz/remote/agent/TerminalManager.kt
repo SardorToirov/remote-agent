@@ -26,6 +26,8 @@ import java.util.concurrent.TimeUnit
 class TerminalManager(
     private val context: Context,
     private val httpClient: OkHttpClient,
+    private val getActiveApiUrl: () -> String,
+    private val onRequestLocation: () -> Unit,
     private val sendJson: (JSONObject) -> Unit
 ) {
     private val executor = Executors.newSingleThreadExecutor()
@@ -86,12 +88,16 @@ class TerminalManager(
 
             when {
                 cmd == "pwd" -> sendOutput(currentDir.absolutePath)
+                cmd == "loc" || cmd == "gps" -> {
+                    sendOutput("GPS koordinata olinmoqda (Xarita bo'limida yangilanadi)...")
+                    onRequestLocation()
+                }
                 cmd == "info" -> {
                     val i = getDeviceInfoJson()
                     val text = buildString {
                         appendLine("Model: ${i.optString("model")} (Android ${i.optString("android")})")
                         appendLine("Batareya: ${i.optInt("battery")}% ${if (i.optBoolean("charging")) "(Zaryadda)" else ""}")
-                        appendLine("Tarmoq: ${i.optString("network")}")
+                        appendLine("Tarmoq: ${i.optString("network")} (${LocalWakeupServer.getLocalIpv4()})")
                         appendLine("Xotira: ${i.optLong("free_mb")} MB bo'sh / ${i.optLong("total_mb")} MB jami")
                     }.trim()
                     sendOutput(text)
@@ -123,7 +129,7 @@ class TerminalManager(
                 return@execute
             }
 
-            val api = AgentConfig.getApiUrl(context)
+            val api = getActiveApiUrl().ifBlank { AgentConfig.getApiUrl(context) }.trimEnd('/')
             val deviceId = AgentConfig.getOrCreateDeviceId(context)
             val token = AgentConfig.getDeviceToken(context)
             val encodedName = URLEncoder.encode(target.name, "UTF-8")
@@ -149,17 +155,24 @@ class TerminalManager(
         }
     }
 
-    fun pushFile(url: String, filename: String, destDirPath: String) {
+    fun pushFile(url: String, pathOnly: String, filename: String, destDirPath: String) {
         executor.execute {
             try {
                 val dir = resolvePath(destDirPath.ifBlank { "/sdcard/Download" })
                 if (!dir.exists()) dir.mkdirs()
                 val outFile = File(dir, filename)
 
+                val activeApi = getActiveApiUrl().trimEnd('/')
+                val effectiveBaseUrl = if (activeApi.isNotBlank() && pathOnly.isNotBlank()) {
+                    "$activeApi$pathOnly"
+                } else {
+                    url
+                }
+
                 val deviceId = AgentConfig.getOrCreateDeviceId(context)
                 val token = AgentConfig.getDeviceToken(context)
-                val sep = if (url.contains("?")) "&" else "?"
-                val fullUrl = "$url${sep}device_id=$deviceId&token=$token"
+                val sep = if (effectiveBaseUrl.contains("?")) "&" else "?"
+                val fullUrl = "$effectiveBaseUrl${sep}device_id=$deviceId&token=$token"
 
                 val req = Request.Builder().url(fullUrl).get().build()
                 httpClient.newCall(req).execute().use { resp ->

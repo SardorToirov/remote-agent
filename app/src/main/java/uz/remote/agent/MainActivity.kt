@@ -52,8 +52,9 @@ class MainActivity : AppCompatActivity() {
         updatePermissionsSummary()
         val camOk = hasPerm(Manifest.permission.CAMERA)
         val micOk = hasPerm(Manifest.permission.RECORD_AUDIO)
-        if (permRequestTriggeredByButton && (!camOk || !micOk)) {
-            toast("Ruxsat tizim tomonidan yopilgan — sozlamalardan yoqing")
+        val gpsOk = hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) || hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (permRequestTriggeredByButton && (!camOk || !micOk || !gpsOk)) {
+            toast("Ba'zi ruxsatlar yopilgan — sozlamalardan yoqing")
             openAppSettings()
         }
         permRequestTriggeredByButton = false
@@ -77,15 +78,15 @@ class MainActivity : AppCompatActivity() {
 
         AgentState.setListener { text, connected ->
             binding.tvStatus.text = text
-            binding.tvBadge.text = if (connected) "Online" else "Offline"
-            val colorRes = if (connected) R.color.accent_green else R.color.text_secondary
+            binding.tvBadge.text = if (connected) "Online" else "Wi-Fi Tayyor"
+            val colorRes = if (connected) R.color.accent_green else R.color.accent_blue
             binding.tvBadge.setTextColor(ContextCompat.getColor(this, colorRes))
         }
 
         binding.btnScanQr.setOnClickListener {
             val options = ScanOptions().apply {
                 setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                setPrompt("PC paneldagi QR kodni skaner qiling")
+                setPrompt("4G/5G uchun PC paneldagi QR kodni skaner qiling")
                 setBeepEnabled(false)
                 setOrientationLocked(true)
             }
@@ -96,21 +97,17 @@ class MainActivity : AppCompatActivity() {
             val showing = binding.settingsPanel.visibility == View.VISIBLE
             binding.settingsPanel.visibility = if (showing) View.GONE else View.VISIBLE
             binding.btnToggleSettings.text = if (showing) {
-                "Ruxsatlar va sozlamalar ▾"
+                "1 martalik ruxsatlarni yoqish ▾"
             } else {
-                "Ruxsatlar va sozlamalar ▴"
+                "1 martalik ruxsatlarni yoqish ▴"
             }
         }
 
-        binding.btnRuntimePerms.setOnClickListener {
-            requestEssentialPermissions(fromButton = true)
-        }
-
+        binding.btnRuntimePerms.setOnClickListener { requestEssentialPermissions(fromButton = true) }
+        binding.btnBgLocation.setOnClickListener { requestBackgroundLocation() }
         binding.btnAppSettings.setOnClickListener { openAppSettings() }
         binding.btnStoragePerm.setOnClickListener { requestStorageAccess() }
-        binding.btnAccessibility.setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
+        binding.btnAccessibility.setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         binding.btnBattery.setOnClickListener { requestIgnoreBatteryOptimization() }
         binding.btnScreenConsent.setOnClickListener {
             val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -124,20 +121,24 @@ class MainActivity : AppCompatActivity() {
             })
         }
         binding.btnResetPairing.setOnClickListener {
-            startService(Intent(this, RemoteControlService::class.java).apply {
-                action = RemoteControlService.ACTION_STOP
-            })
             AgentConfig.clearPairing(this)
             updateDeviceInfo()
-            AgentState.update("Ulanish uchun QR kodni skaner qiling", false)
-            toast("Tozalandi")
+            startAgentService(forceReconnect = false)
+            toast("Tozalandi — Wi-Fi orqali ulashga tayyor")
         }
 
         updateDeviceInfo()
         updatePermissionsSummary()
 
-        if (AgentConfig.isPaired(this)) {
-            startAgentService(forceReconnect = false)
+        // Fonda lokal Wi-Fi tinglashni darhol yoqamiz
+        startAgentService(forceReconnect = false)
+
+        // Birinchi kirishda kamera, mikrofon va GPS ruxsatini 1 marta so'raymiz
+        val needBasic = !hasPerm(Manifest.permission.CAMERA) ||
+            !hasPerm(Manifest.permission.RECORD_AUDIO) ||
+            !hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (needBasic) {
+            requestEssentialPermissions(fromButton = false)
         }
     }
 
@@ -153,17 +154,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openAppSettings() {
-        val intent = Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:$packageName")
-        )
-        startActivity(intent)
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
 
     private fun requestEssentialPermissions(fromButton: Boolean) {
         val perms = mutableListOf<String>()
         if (!hasPerm(Manifest.permission.CAMERA)) perms.add(Manifest.permission.CAMERA)
         if (!hasPerm(Manifest.permission.RECORD_AUDIO)) perms.add(Manifest.permission.RECORD_AUDIO)
+        if (!hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        if (!hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) perms.add(Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPerm(Manifest.permission.POST_NOTIFICATIONS)) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -171,11 +170,33 @@ class MainActivity : AppCompatActivity() {
             perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
         if (perms.isEmpty()) {
-            if (fromButton) toast("Kamera va Mikrofon ruxsati allaqachon yoqilgan ✔")
+            if (fromButton) toast("Kamera, Mikrofon va GPS ruxsati yoqilgan ✔")
             return
         }
         permRequestTriggeredByButton = fromButton
         runtimePermsLauncher.launch(perms.toTypedArray())
+    }
+
+    private fun requestBackgroundLocation() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            toast("Bu Android versiyada alohida fonda GPS shart emas ✔")
+            return
+        }
+        if (!hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) && !hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            toast("Avval 'Kamera / Mikrofon / GPS ruxsati' tugmasini bosing")
+            requestEssentialPermissions(fromButton = true)
+            return
+        }
+        if (hasPerm(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+            toast("Fonda GPS (Har doim) yoqilgan ✔")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            toast("Ruxsatlar → Геолокация → Разрешить в любом режиме ni tanlang")
+            openAppSettings()
+        } else {
+            runtimePermsLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+        }
     }
 
     private fun requestStorageAccess() {
@@ -185,19 +206,12 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             try {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                )
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
             } catch (_: Exception) {
                 startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
             }
         } else {
-            runtimePermsLauncher.launch(
-                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-            )
+            runtimePermsLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
         }
     }
 
@@ -208,9 +222,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         try {
-            startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-            )
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         } catch (_: Exception) {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
@@ -259,18 +271,9 @@ class MainActivity : AppCompatActivity() {
                         try {
                             val obj = JSONObject(respText)
                             val token = obj.getString("device_token")
-
-                            AgentConfig.savePairing(
-                                ctx = this@MainActivity,
-                                api = api,
-                                ws = ws,
-                                deviceId = deviceId,
-                                token = token,
-                                name = name
-                            )
+                            AgentConfig.savePairing(this@MainActivity, api, ws, deviceId, token, name)
                             updateDeviceInfo()
                             startAgentService(forceReconnect = true)
-                            requestEssentialPermissions(fromButton = false)
                         } catch (_: Exception) {
                             AgentState.update("Javob xatosi", false)
                         }
@@ -282,25 +285,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startAgentService(forceReconnect: Boolean = false) {
-        if (!AgentConfig.isPaired(this)) return
-        val intent = Intent(this, RemoteControlService::class.java).apply {
-            action = if (forceReconnect) RemoteControlService.ACTION_RECONNECT else RemoteControlService.ACTION_START
+    private fun startAgentService(forceReconnect: Boolean) {
+        val action = when {
+            forceReconnect && AgentConfig.isPaired(this) -> RemoteControlService.ACTION_RECONNECT
+            AgentConfig.isPaired(this) -> RemoteControlService.ACTION_START
+            else -> RemoteControlService.ACTION_LISTEN_LOCAL
         }
+        val intent = Intent(this, RemoteControlService::class.java).apply { this.action = action }
         ContextCompat.startForegroundService(this, intent)
     }
 
     private fun updateDeviceInfo() {
+        val ip = LocalWakeupServer.getLocalIpv4()
+        binding.tvLocalIp.text = ip
         binding.tvDeviceInfo.text = if (AgentConfig.isPaired(this)) {
-            AgentConfig.getApiUrl(this)
+            "Server: ${AgentConfig.getApiUrl(this)}  |  Port: ${LocalWakeupServer.HTTP_PORT}"
         } else {
-            "Bog'lanmagan"
+            "Lokal port: ${LocalWakeupServer.HTTP_PORT} (PC Wi-Fi skaneriga tayyor)"
         }
     }
 
     private fun updatePermissionsSummary() {
         val camOk = hasPerm(Manifest.permission.CAMERA)
         val micOk = hasPerm(Manifest.permission.RECORD_AUDIO)
+        val gpsOk = hasPerm(Manifest.permission.ACCESS_FINE_LOCATION) || hasPerm(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val bgGpsOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            hasPerm(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        } else gpsOk
         val accOk = RemoteAccessibilityService.isEnabled(this)
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val batOk = pm.isIgnoringBatteryOptimizations(packageName)
@@ -314,7 +325,8 @@ class MainActivity : AppCompatActivity() {
         fun m(ok: Boolean) = if (ok) "● Yoqilgan" else "○ Yoqilmagan"
         binding.tvPermissionsSummary.text =
             "Kamera: ${m(camOk)}   |   Mikrofon: ${m(micOk)}\n" +
-            "Fayllar (Terminal): ${m(filesOk)}   |   Bosish: ${m(accOk)}\n" +
+            "GPS: ${m(gpsOk)}   |   Fonda GPS: ${m(bgGpsOk)}\n" +
+            "Fayllar: ${m(filesOk)}   |   Bosish: ${m(accOk)}\n" +
             "Batareya: ${m(batOk)}   |   Ekran: ${m(scrOk)}"
     }
 

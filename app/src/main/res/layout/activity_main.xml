@@ -22,7 +22,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="Remote Agent v3"
+                android:text="Remote Agent v4.1"
                 android:textColor="@color/text_primary"
                 android:textSize="20sp"
                 android:textStyle="bold" />
@@ -34,8 +34,8 @@
                 android:background="@color/card_dark"
                 android:paddingHorizontal="10dp"
                 android:paddingVertical="4dp"
-                android:text="Offline"
-                android:textColor="@color/text_secondary"
+                android:text="Tayyor"
+                android:textColor="@color/accent_green"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -48,44 +48,63 @@
             android:padding="16dp">
 
             <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="WI-FI IPv4 MANZILI"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvLocalIp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="monospace"
+                android:text="Aniqlanmoqda..."
+                android:textColor="@color/accent_blue"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/tvStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Ulanish uchun QR kodni skaner qiling"
+                android:layout_marginTop="10dp"
+                android:text="PC dan ulanish kutilmoqda (Wi-Fi)"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:textSize="14sp" />
 
             <TextView
                 android:id="@+id/tvDeviceInfo"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="Bog'lanmagan"
+                android:layout_marginTop="4dp"
+                android:text="Lokal port: 8765"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
 
         <Button
-            android:id="@+id/btnScanQr"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:backgroundTint="@color/accent_blue"
-            android:paddingVertical="14dp"
-            android:text="QR Skanerlash va Ulash"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textSize="15sp" />
-
-        <Button
             android:id="@+id/btnToggleSettings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="14dp"
+            android:backgroundTint="@color/accent_blue"
+            android:paddingVertical="12dp"
+            android:text="1 martalik ruxsatlarni yoqish ▾"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btnScanQr"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
             android:backgroundTint="@color/card_dark"
-            android:paddingVertical="10dp"
-            android:text="Ruxsatlar va sozlamalar ▾"
+            android:paddingVertical="11dp"
+            android:text="QR Skanerlash (ko'chada 4G/5G uchun)"
             android:textAllCaps="false"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
@@ -113,18 +132,18 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:backgroundTint="@color/border_dark"
-                android:text="Kamera / Mikrofon ruxsati"
+                android:backgroundTint="@color/accent_green"
+                android:text="Kamera / Mikrofon / GPS ruxsati"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary" />
 
             <Button
-                android:id="@+id/btnAppSettings"
+                android:id="@+id/btnBgLocation"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:backgroundTint="@color/border_dark"
-                android:text="Ilova sozlamalarini ochish (О приложении)"
+                android:text="Fonda GPS (Har doim ruxsat berish)"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary" />
 
@@ -168,6 +187,16 @@
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary" />
 
+            <Button
+                android:id="@+id/btnAppSettings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/bg_dark"
+                android:text="Ilova sozlamalari (О приложении)"
+                android:textAllCaps="false"
+                android:textColor="@color/text_secondary" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -192,7 +221,7 @@
                     android:layout_marginStart="5dp"
                     android:layout_weight="1"
                     android:backgroundTint="@color/accent_red"
-                    android:text="Uzish"
+                    android:text="To'xtatish"
                     android:textAllCaps="false"
                     android:textColor="@color/text_primary" />
             </LinearLayout>

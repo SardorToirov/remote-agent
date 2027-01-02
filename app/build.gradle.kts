@@ -11,8 +11,8 @@ android {
         applicationId = "uz.remote.agent"
         minSdk = 26
         targetSdk = 33
-        versionCode = 4
-        versionName = "3.0.0"
+        versionCode = 6
+        versionName = "4.1.0"
     }
 
     buildTypes {

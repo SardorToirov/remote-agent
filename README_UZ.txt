@@ -1,13 +1,14 @@
-REMOTE AGENT v3 (ZERO-WEBRTC, ~4 MB APK)
-========================================
+REMOTE AGENT v4.1 (WI-FI IPv4 + GPS LOKATSIYA + TERMINAL + 4G)
+=============================================================
 
-v3 NIMA UCHUN BARQAROR ISHLAYDI:
-1. WebRTC butunlay olib tashlandi -> 4G/5G va Cloudflare Tunnel orqali
-   Kamera, Mikrofon va Ekran STUN/TURN siz to'g'ridan-to'g'ri ishlaydi!
-2. APK hajmi 46 MB dan ~4 MB ga tushdi.
-3. Barcha buyruqlar alohida oqimda ishlaydi -> WebSocket hech qachon uzilmaydi.
-4. "Kamera / Mikrofon ruxsati" tugmasi endi tizim bloklagan bo'lsa ham
-   avtomatik Ilova sozlamalarini (О приложении) ochib beradi.
-
-YIG'ISH:
-GitHub repozitoriyga push qiling -> Actions -> remote-agent-v3-apk -> app-debug.apk.
+QANDAY ISHLAYDI:
+1. GitHub repozitoriyga push qiling -> Actions -> remote-agent-v4.1-apk -> app-debug.apk (~4 MB).
+2. Telefonga o'rnatib 1 marta oching va ruxsatlarni yoqib qo'ying:
+   - Kamera / Mikrofon / GPS
+   - Fonda GPS (Har doim — "Разрешить в любом режиме")
+   - Fayl ko'chirish (Terminal), Accessibility va Batareya cheklovini o'chirish
+3. Shundan keyin ilovani yopib qo'yishingiz mumkin:
+   - Uyda (Wi-Fi): PC v4.1 da IPv4 orqali so'rovsiz 1 soniyada ulanadi.
+   - Ko'chada (4G/5G): Agar PC da Cloudflare/Render HTTPS manzili saqlangan bo'lsa,
+     telefon 4G ga o'tganda avtomatik tashqi serverga o'tib, GPS va boshqaruvni
+     davom ettiradi.
